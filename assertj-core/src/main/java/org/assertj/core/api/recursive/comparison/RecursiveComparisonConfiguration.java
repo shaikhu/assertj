@@ -22,6 +22,7 @@ import static java.util.stream.Collectors.joining;
 import static java.util.stream.Collectors.toList;
 import static java.util.stream.Collectors.toSet;
 import static org.assertj.core.api.recursive.comparison.DualValue.isContainer;
+import static org.assertj.core.api.recursive.comparison.DualValue.isJavaType;
 import static org.assertj.core.configuration.ConfigurationProvider.CONFIGURATION_PROVIDER;
 import static org.assertj.core.data.MapEntry.entry;
 import static org.assertj.core.internal.TypeComparators.defaultTypeComparators;
@@ -41,6 +42,11 @@ import java.util.Map.Entry;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicIntegerArray;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicLongArray;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.function.BiPredicate;
@@ -62,7 +68,7 @@ public class RecursiveComparisonConfiguration extends AbstractRecursiveOperation
   private static final boolean DEFAULT_IGNORE_ALL_OVERRIDDEN_EQUALS = true;
   private static final boolean DEFAULT_TREAT_NULL_AND_EMPTY_COLLECTIONS_AS_EQUAL = false;
   private static final String VALUE_FIELD_NAME = "value";
-  private static final Pattern ATOMIC_REFERENCE_ARRAY_ELEMENT = Pattern.compile("array\\[(0|[1-9]\\d{0,8})]");
+  private static final Pattern ATOMIC_ARRAY_ELEMENT = Pattern.compile("array\\[(0|[1-9]\\d{0,8})]");
   /** Indentation used for second-level configuration descriptions. */
   public static final String INDENT_LEVEL_2 = "  -";
   private final Representation representation;
@@ -1499,16 +1505,14 @@ public class RecursiveComparisonConfiguration extends AbstractRecursiveOperation
         // a Path is an Iterable whose elements are Paths, unwrapping it would never end. It is compared as a whole.
         return Optional.of(entry(comparedFieldLocation, comparedFieldLocation.getDecomposedPath().get(nestingLevel)));
       }
-      if (node instanceof AtomicReferenceArray<?> atomicReferenceArray) {
+      if (isAtomicArray(node)) {
         // the recursive comparison registers elements under an 'array[index]' field, ex: arrayField.array[0].name
         String elementNodeNameElement = comparedFieldLocation.getDecomposedPath().get(nestingLevel);
-        Matcher elementMatcher = ATOMIC_REFERENCE_ARRAY_ELEMENT.matcher(elementNodeNameElement);
+        Matcher elementMatcher = ATOMIC_ARRAY_ELEMENT.matcher(elementNodeNameElement);
         if (!elementMatcher.matches()) {
           return Optional.of(entry(comparedFieldLocation, elementNodeNameElement));
         }
-        int index = Integer.parseInt(elementMatcher.group(1));
-        // as for other containers, assume the field is known if there is no element to check it
-        node = index < atomicReferenceArray.length() ? atomicReferenceArray.get(index) : null;
+        node = getAtomicArrayElement(node, Integer.parseInt(elementMatcher.group(1)));
         nestingLevel++;
         continue;
       }
@@ -1517,7 +1521,7 @@ public class RecursiveComparisonConfiguration extends AbstractRecursiveOperation
       }
       if (isContainer(node)) {
         inElement = inElement || node instanceof Iterable || node.getClass().isArray();
-        if (node instanceof Optional || node instanceof AtomicReference) {
+        if (isValueWrapper(node)) {
           // the recursive comparison registers the wrapped value under a 'value' field, ex: optionalField.value.name
           String valueNodeNameElement = comparedFieldLocation.getDecomposedPath().get(nestingLevel);
           if (!VALUE_FIELD_NAME.equals(valueNodeNameElement)) {
@@ -1527,6 +1531,10 @@ public class RecursiveComparisonConfiguration extends AbstractRecursiveOperation
         }
         node = unwrapContainer(node);
         continue;
+      }
+      if (isJavaType(node)) {
+        // java types are compared as a whole, they have no fields to select (we can't introspect them since Java 17)
+        return Optional.of(entry(comparedFieldLocation, comparedFieldLocation.getDecomposedPath().get(nestingLevel)));
       }
       String comparedFieldNodeNameElement = comparedFieldLocation.getDecomposedPath().get(nestingLevel);
       Set<String> nodeNames = introspectionStrategy.getChildrenNodeNamesOf(node);
@@ -1572,12 +1580,41 @@ public class RecursiveComparisonConfiguration extends AbstractRecursiveOperation
     return List.of(key.toString().split("\\.", -1));
   }
 
+  private static boolean isAtomicArray(Object node) {
+    return node instanceof AtomicReferenceArray || node instanceof AtomicIntegerArray || node instanceof AtomicLongArray;
+  }
+
+  // as for other containers, returns null if there is no element so that the compared field is assumed to be known
+  private static Object getAtomicArrayElement(Object atomicArray, int index) {
+    if (atomicArray instanceof AtomicReferenceArray<?> array) return index < array.length() ? array.get(index) : null;
+    if (atomicArray instanceof AtomicIntegerArray array) return index < array.length() ? array.get(index) : null;
+    if (atomicArray instanceof AtomicLongArray array) return index < array.length() ? array.get(index) : null;
+    return null;
+  }
+
+  private static boolean isValueWrapper(Object node) {
+    return node instanceof Optional
+           || node instanceof AtomicReference
+           || node instanceof AtomicBoolean
+           || node instanceof AtomicInteger
+           || node instanceof AtomicLong;
+  }
+
   private Object unwrapContainer(Object container) {
     if (container instanceof Optional) {
       return ((Optional<?>) container).orElse(null);
     }
     if (container instanceof AtomicReference) {
       return ((AtomicReference<?>) container).get();
+    }
+    if (container instanceof AtomicBoolean atomicBoolean) {
+      return atomicBoolean.get();
+    }
+    if (container instanceof AtomicInteger atomicInteger) {
+      return atomicInteger.get();
+    }
+    if (container instanceof AtomicLong atomicLong) {
+      return atomicLong.get();
     }
     if (container instanceof Iterable) {
       Iterator<?> iterator = ((Iterable<?>) container).iterator();

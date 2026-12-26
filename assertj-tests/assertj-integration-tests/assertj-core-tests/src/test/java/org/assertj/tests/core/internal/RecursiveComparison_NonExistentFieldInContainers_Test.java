@@ -22,17 +22,28 @@ import static org.assertj.tests.core.util.AssertionsUtil.expectAssertionError;
 import static org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 
+import java.io.InvalidClassException;
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalDouble;
+import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicIntegerArray;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicLongArray;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.stream.Stream;
 
+import org.assertj.tests.core.api.recursive.data.WithObject;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -45,7 +56,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 /// Tests for AssertJ issue #3354.
 ///
 /// Verifies that comparing a non-existent field within a container (Iterable, Array, Optional, AtomicReference,
-/// AtomicReferenceArray, Map) correctly throws an [IllegalArgumentException].
+/// AtomicReferenceArray, Map, other atomic types) or a java type correctly throws an [IllegalArgumentException].
 ///
 /// @author Dongmin Cha
 @SuppressWarnings("OptionalUsedAsFieldOrParameterType")
@@ -351,6 +362,95 @@ class RecursiveComparison_NonExistentFieldInContainers_Test {
       then(actual).usingRecursiveComparison()
                   .comparingOnlyFields("keeper.name")
                   .isEqualTo(expected);
+    }
+  }
+
+  @Nested
+  @DisplayName("for atomic types holding primitives")
+  class ForPrimitiveAtomics {
+
+    @ParameterizedTest
+    @MethodSource
+    void should_throw_exception_when_comparing_non_existent_field_in_primitive_atomic(Object atomic, String field) {
+      // GIVEN
+      var actual = WithObject.of(atomic);
+      // WHEN/THEN
+      thenIllegalArgumentException().isThrownBy(() -> assertThat(actual).usingRecursiveComparison()
+                                                                        .comparingOnlyFields(field)
+                                                                        .isEqualTo(WithObject.of(atomic)))
+                                    .withMessageContaining(field);
+    }
+
+    private static Stream<Arguments> should_throw_exception_when_comparing_non_existent_field_in_primitive_atomic() {
+      return Stream.of(arguments(new AtomicBoolean(true), "value.bogus"),
+                       arguments(new AtomicInteger(1), "value.bogus"),
+                       arguments(new AtomicInteger(1), "value.value.bogus"),
+                       arguments(new AtomicLong(1), "value.bogus"),
+                       arguments(new AtomicIntegerArray(new int[] { 1 }), "value.bogus"),
+                       arguments(new AtomicIntegerArray(new int[] { 1 }), "value.array[0].bogus"),
+                       arguments(new AtomicLongArray(new long[] { 1 }), "value.bogus"));
+    }
+
+    @ParameterizedTest
+    @MethodSource
+    void should_compare_value_of_primitive_atomic(Object actualAtomic, Object expectedAtomic, String field) {
+      // GIVEN
+      var actual = WithObject.of(actualAtomic);
+      var expected = WithObject.of(expectedAtomic);
+      // WHEN
+      var assertionError = expectAssertionError(() -> assertThat(actual).usingRecursiveComparison()
+                                                                        .comparingOnlyFields(field)
+                                                                        .isEqualTo(expected));
+      // THEN
+      then(assertionError).hasMessageContaining("field/property '%s' differ".formatted(field));
+    }
+
+    private static Stream<Arguments> should_compare_value_of_primitive_atomic() {
+      return Stream.of(arguments(new AtomicBoolean(true), new AtomicBoolean(false), "value.value"),
+                       arguments(new AtomicInteger(1), new AtomicInteger(2), "value.value"),
+                       arguments(new AtomicLong(1), new AtomicLong(2), "value.value"),
+                       arguments(new AtomicIntegerArray(new int[] { 1 }), new AtomicIntegerArray(new int[] { 2 }),
+                                 "value.array[0]"),
+                       arguments(new AtomicLongArray(new long[] { 1 }), new AtomicLongArray(new long[] { 2 }),
+                                 "value.array[0]"));
+    }
+  }
+
+  @Nested
+  @DisplayName("for java types, compared as a whole")
+  class ForJavaTypes {
+
+    @ParameterizedTest
+    @MethodSource
+    void should_throw_exception_when_comparing_field_of_java_type(Object value, String field) {
+      // GIVEN
+      var actual = WithObject.of(value);
+      // WHEN/THEN
+      thenIllegalArgumentException().isThrownBy(() -> assertThat(actual).usingRecursiveComparison()
+                                                                        .comparingOnlyFields(field)
+                                                                        .isEqualTo(WithObject.of(value)))
+                                    .withMessageContaining(field);
+    }
+
+    private static Stream<Arguments> should_throw_exception_when_comparing_field_of_java_type() {
+      return Stream.of(arguments(OptionalInt.of(1), "value.value"),
+                       arguments(OptionalLong.of(1), "value.value"),
+                       arguments(OptionalDouble.of(1), "value.value"),
+                       arguments(LocalDate.of(2026, 1, 1), "value.year"),
+                       arguments(new InvalidClassException("Player", "boom"), "value.classname"));
+    }
+
+    @Test
+    void should_compare_java_type_as_a_whole() {
+      // GIVEN
+      var actual = WithObject.of(OptionalInt.of(1));
+      var expected = WithObject.of(OptionalInt.of(2));
+      // WHEN
+      var assertionError = expectAssertionError(() -> assertThat(actual).usingRecursiveComparison()
+                                                                        .comparingOnlyFields("value")
+                                                                        .isEqualTo(expected));
+      // THEN
+      then(assertionError).hasMessageContaining("field/property 'value' differ");
     }
   }
 

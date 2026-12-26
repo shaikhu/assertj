@@ -20,29 +20,34 @@ import static org.assertj.core.api.BDDAssertions.then;
 import static org.assertj.core.api.BDDAssertions.thenIllegalArgumentException;
 import static org.assertj.tests.core.util.AssertionsUtil.expectAssertionError;
 import static org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
-/**
- * Tests for AssertJ issue #3354.
- * <p>
- * Verifies that comparing a non-existent field within a container (Iterable, Array, Optional, AtomicReference, AtomicReferenceArray)
- * correctly throws an {@link IllegalArgumentException}.
- *
- * @author Dongmin Cha
- */
+/// Tests for AssertJ issue #3354.
+///
+/// Verifies that comparing a non-existent field within a container (Iterable, Array, Optional, AtomicReference,
+/// AtomicReferenceArray, Map) correctly throws an [IllegalArgumentException].
+///
+/// @author Dongmin Cha
 @SuppressWarnings("OptionalUsedAsFieldOrParameterType")
 class RecursiveComparison_NonExistentFieldInContainers_Test {
 
@@ -99,6 +104,14 @@ class RecursiveComparison_NonExistentFieldInContainers_Test {
 
     TeamWithAtomicReferenceArray(Player... players) {
       this.players = new AtomicReferenceArray<>(players);
+    }
+  }
+
+  static class TeamWithMap {
+    Map<?, ?> players;
+
+    TeamWithMap(Map<?, ?> players) {
+      this.players = players;
     }
   }
 
@@ -252,5 +265,99 @@ class RecursiveComparison_NonExistentFieldInContainers_Test {
                                                                         .isEqualTo(expected))
                                     .withMessageContaining("path.size");
     }
+  }
+
+  @Nested
+  @DisplayName("for Map containers")
+  class ForMap {
+
+    @ParameterizedTest
+    @ValueSource(strings = { "players.name", "players.striker.salary", "players.keeper", "players.keeper.name" })
+    void should_throw_exception_when_comparing_non_existent_field_in_map(String field) {
+      // GIVEN
+      var actual = new TeamWithMap(Map.of("striker", new Player("Son")));
+      var expected = new TeamWithMap(Map.of("striker", new Player("Kane")));
+      // WHEN/THEN
+      thenIllegalArgumentException().isThrownBy(() -> assertThat(actual).usingRecursiveComparison()
+                                                                        .comparingOnlyFields(field)
+                                                                        .isEqualTo(expected))
+                                    .withMessageContaining(field);
+    }
+
+    @Test
+    void should_throw_exception_when_comparing_non_existent_field_in_sorted_map() {
+      // GIVEN
+      var actual = new TeamWithMap(new TreeMap<>(Map.of("striker", new Player("Son"))));
+      var expected = new TeamWithMap(new TreeMap<>(Map.of("striker", new Player("Kane"))));
+      // WHEN/THEN
+      thenIllegalArgumentException().isThrownBy(() -> assertThat(actual).usingRecursiveComparison()
+                                                                        .comparingOnlyFields("players.name")
+                                                                        .isEqualTo(expected))
+                                    .withMessageContaining("players.name");
+    }
+
+    @ParameterizedTest
+    @MethodSource
+    void should_compare_existing_field_of_map_value(Object key, String field) {
+      // GIVEN
+      var actual = new TeamWithMap(mapOf(key, new Player("Son")));
+      var expected = new TeamWithMap(mapOf(key, new Player("Kane")));
+      // WHEN
+      var assertionError = expectAssertionError(() -> assertThat(actual).usingRecursiveComparison()
+                                                                        .comparingOnlyFields(field)
+                                                                        .isEqualTo(expected));
+      // THEN
+      then(assertionError).hasMessageContaining("field/property 'players' differ");
+    }
+
+    private static Stream<Arguments> should_compare_existing_field_of_map_value() {
+      return Stream.of(arguments("striker", "players.striker"),
+                       arguments("striker", "players.striker.name"),
+                       arguments(10, "players.10.name"),
+                       arguments("john.doe", "players.john.doe.name"),
+                       arguments("john.doe", "players.john"),
+                       arguments(List.of("striker"), "players.name"),
+                       arguments(null, "players.name"));
+    }
+
+    @Test
+    void should_find_compared_field_when_several_keys_match_its_path() {
+      // GIVEN
+      var actual = new TeamWithMap(Map.of("john", new Player("Son"), "john.doe", new Player("Kane")));
+      var expected = new TeamWithMap(Map.of("john", new Player("Maddison"), "john.doe", new Player("Kane")));
+      // WHEN/THEN
+      then(actual).usingRecursiveComparison()
+                  .comparingOnlyFields("players.john.doe.name")
+                  .isEqualTo(expected);
+    }
+
+    @Test
+    void should_accept_any_field_when_map_is_empty() {
+      // GIVEN
+      var actual = new TeamWithMap(Map.of());
+      var expected = new TeamWithMap(new HashMap<>());
+      // WHEN/THEN
+      then(actual).usingRecursiveComparison()
+                  .comparingOnlyFields("players.striker.name")
+                  .isEqualTo(expected);
+    }
+
+    @Test
+    void should_accept_key_missing_from_the_map_of_the_first_element_only() {
+      // GIVEN
+      var actual = List.of(Map.of("striker", new Player("Son")), Map.of("keeper", new Player("Vicario")));
+      var expected = List.of(Map.of("striker", new Player("Son")), Map.of("keeper", new Player("Vicario")));
+      // WHEN/THEN
+      then(actual).usingRecursiveComparison()
+                  .comparingOnlyFields("keeper.name")
+                  .isEqualTo(expected);
+    }
+  }
+
+  private static Map<Object, Player> mapOf(Object key, Player player) {
+    // Map.of does not support null keys
+    Map<Object, Player> map = new HashMap<>();
+    map.put(key, player);
+    return map;
   }
 }

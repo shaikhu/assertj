@@ -1482,8 +1482,14 @@ public class RecursiveComparisonConfiguration extends AbstractRecursiveOperation
   }
 
   private Optional<Entry<FieldLocation, String>> checkComparedFieldExists(Object actual, FieldLocation comparedFieldLocation) {
-    Object node = actual;
-    int nestingLevel = 0;
+    return checkComparedFieldExists(actual, comparedFieldLocation, 0, false);
+  }
+
+  private Optional<Entry<FieldLocation, String>> checkComparedFieldExists(Object startNode, FieldLocation comparedFieldLocation,
+                                                                          int startNestingLevel, boolean startsInElement) {
+    Object node = startNode;
+    int nestingLevel = startNestingLevel;
+    boolean inElement = startsInElement;
     while (nestingLevel < comparedFieldLocation.getDecomposedPath().size()) {
       if (node == null) {
         // won't be able to get children nodes, assume the field is known as we can't check it
@@ -1506,7 +1512,11 @@ public class RecursiveComparisonConfiguration extends AbstractRecursiveOperation
         nestingLevel++;
         continue;
       }
+      if (node instanceof Map<?, ?> map) {
+        return checkComparedMapEntryExists(map, comparedFieldLocation, nestingLevel, inElement);
+      }
       if (isContainer(node)) {
+        inElement = inElement || node instanceof Iterable || node.getClass().isArray();
         if (node instanceof Optional || node instanceof AtomicReference) {
           // the recursive comparison registers the wrapped value under a 'value' field, ex: optionalField.value.name
           String valueNodeNameElement = comparedFieldLocation.getDecomposedPath().get(nestingLevel);
@@ -1527,6 +1537,39 @@ public class RecursiveComparisonConfiguration extends AbstractRecursiveOperation
       nestingLevel++;
     }
     return Optional.empty();
+  }
+
+  // the recursive comparison registers map values under their key, ex: mapField.key.name
+  private Optional<Entry<FieldLocation, String>> checkComparedMapEntryExists(Map<?, ?> map, FieldLocation comparedFieldLocation,
+                                                                             int nestingLevel, boolean inElement) {
+    // as for other containers, assume the field is known if there is no element to check it
+    if (map.isEmpty()) return Optional.empty();
+    List<String> decomposedPath = comparedFieldLocation.getDecomposedPath();
+    List<String> remainingPath = decomposedPath.subList(nestingLevel, decomposedPath.size());
+    Optional<Entry<FieldLocation, String>> unknownField = Optional.empty();
+    // several keys can match, ex: "john" and "john.doe" for "john.doe.name", the field is known if it is for one of them
+    for (Entry<?, ?> mapEntry : map.entrySet()) {
+      List<String> keyPath = keyPathToUseInRules(mapEntry.getKey());
+      int commonSize = Math.min(keyPath.size(), remainingPath.size());
+      if (!keyPath.subList(0, commonSize).equals(remainingPath.subList(0, commonSize))) continue;
+      // if the compared field stops within a key containing dots, nestingLevel is past the end and the field is known
+      Optional<Entry<FieldLocation, String>> unknownFieldInValue = checkComparedFieldExists(mapEntry.getValue(),
+                                                                                            comparedFieldLocation,
+                                                                                            nestingLevel + keyPath.size(),
+                                                                                            inElement);
+      if (unknownFieldInValue.isEmpty()) return Optional.empty();
+      unknownField = unknownFieldInValue;
+    }
+    if (unknownField.isPresent()) return unknownField;
+    // only the first element of iterables and arrays is checked, the key might exist in the maps of the other elements
+    return inElement ? Optional.empty() : Optional.of(entry(comparedFieldLocation, remainingPath.get(0)));
+  }
+
+  private static List<String> keyPathToUseInRules(Object key) {
+    // null keys are not added to the field location and rules ignore the ones starting with '[' (see FieldLocation)
+    if (key == null || key.toString().startsWith("[")) return List.of();
+    // field locations given as strings are split on dots, including the ones in keys
+    return List.of(key.toString().split("\\.", -1));
   }
 
   private Object unwrapContainer(Object container) {

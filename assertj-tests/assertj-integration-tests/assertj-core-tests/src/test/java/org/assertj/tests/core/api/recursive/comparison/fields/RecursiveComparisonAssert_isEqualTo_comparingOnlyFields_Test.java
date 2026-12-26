@@ -316,8 +316,10 @@ class RecursiveComparisonAssert_isEqualTo_comparingOnlyFields_Test extends WithC
     PersonWrappers wrappedAlice = new PersonWrappers(alice);
 
     return Stream.of(arguments(john, alice, array("naame"), "{naame}"),
-                     arguments(wrappedJohn, wrappedAlice, array("optionalPerson.name"), "{name in <optionalPerson.name>}"),
-                     arguments(wrappedJohn, wrappedAlice, array("personReference.name"), "{name in <personReference.name>}"),
+                     arguments(wrappedJohn, wrappedAlice, array("optionalPerson.name"),
+                               "{name in <optionalPerson.name>}%n- <optionalPerson> is a java.util.Optional, use <optionalPerson.value> to select its value".formatted()),
+                     arguments(wrappedJohn, wrappedAlice, array("personReference.name"),
+                               "{name in <personReference.name>}%n- <personReference> is a java.util.concurrent.atomic.AtomicReference, use <personReference.value> to select its value".formatted()),
                      arguments(wrappedJohn, wrappedAlice, array("optionalPerson.value.naame"),
                                "{naame in <optionalPerson.value.naame>}"),
                      arguments(wrappedJohn, wrappedAlice, array("personReference.value.naame"),

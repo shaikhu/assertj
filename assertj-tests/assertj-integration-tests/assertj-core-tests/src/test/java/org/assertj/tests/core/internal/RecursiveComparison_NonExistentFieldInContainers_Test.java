@@ -16,6 +16,7 @@
 package org.assertj.tests.core.internal;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchIllegalArgumentException;
 import static org.assertj.core.api.BDDAssertions.then;
 import static org.assertj.core.api.BDDAssertions.thenIllegalArgumentException;
 import static org.assertj.tests.core.util.AssertionsUtil.expectAssertionError;
@@ -452,6 +453,49 @@ class RecursiveComparison_NonExistentFieldInContainers_Test {
       // THEN
       then(assertionError).hasMessageContaining("field/property 'value' differ");
     }
+  }
+
+  @ParameterizedTest
+  @MethodSource
+  void should_explain_how_to_select_what_a_type_holds(Object actual, String field, String expectedHint) {
+    // WHEN
+    var exception = catchIllegalArgumentException(() -> assertThat(actual).usingRecursiveComparison()
+                                                                          .comparingOnlyFields(field)
+                                                                          .isEqualTo(new Object()));
+    // THEN
+    then(exception).hasMessageStartingWith("The following fields don't exist: {")
+                   .hasMessageEndingWith("}%n- %s".formatted(expectedHint));
+  }
+
+  private static Stream<Arguments> should_explain_how_to_select_what_a_type_holds() {
+    var player = new Player("Son");
+    return Stream.of(arguments(new TeamWithOptionalPlayer(Optional.of(player)), "player.name",
+                               "<player> is a java.util.Optional, use <player.value> to select its value"),
+                     arguments(WithObject.of(new AtomicInteger(1)), "value.bogus",
+                               "<value> is a java.util.concurrent.atomic.AtomicInteger, use <value.value> to select its value"),
+                     arguments(new TeamWithAtomicReferenceArray(player), "players.name",
+                               "<players> is a java.util.concurrent.atomic.AtomicReferenceArray, use <players.array[0]> to select its first element"),
+                     arguments(new TeamWithMap(Map.of("striker", player)), "players.name",
+                               "<players> is a map without any key matching 'name', use <players.KEY> to select the value of a key"),
+                     arguments(WithObject.of(OptionalInt.of(1)), "value.value",
+                               "<value> is a java.util.OptionalInt which is compared as a whole, its fields can't be selected"),
+                     arguments(new Document(Path.of("report.txt")), "path.size",
+                               "<path> is a java.nio.file.Path which is compared as a whole, its fields can't be selected"),
+                     arguments(Map.of("striker", player), "name",
+                               "actual is a map without any key matching 'name', use <KEY> to select the value of a key"));
+  }
+
+  @Test
+  void should_give_the_same_hint_only_once() {
+    // GIVEN
+    var actual = new TeamWithOptionalPlayer(Optional.of(new Player("Son")));
+    // WHEN
+    var exception = catchIllegalArgumentException(() -> assertThat(actual).usingRecursiveComparison()
+                                                                          .comparingOnlyFields("player.name", "player.age",
+                                                                                               "team")
+                                                                          .isEqualTo(new Object()));
+    // THEN
+    then(exception).hasMessage("The following fields don't exist: {age in <player.age>}{name in <player.name>}{team}%n- <player> is a java.util.Optional, use <player.value> to select its value".formatted());
   }
 
   private static Map<Object, Player> mapOf(Object key, Player player) {

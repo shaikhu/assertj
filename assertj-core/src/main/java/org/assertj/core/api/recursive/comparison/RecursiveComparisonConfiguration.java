@@ -30,6 +30,7 @@ import static org.assertj.core.util.Lists.list;
 import static org.assertj.core.util.Sets.newLinkedHashSet;
 
 import java.lang.reflect.Array;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Iterator;
@@ -41,8 +42,10 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.function.BiPredicate;
 import java.util.function.Predicate;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -59,6 +62,7 @@ public class RecursiveComparisonConfiguration extends AbstractRecursiveOperation
   private static final boolean DEFAULT_IGNORE_ALL_OVERRIDDEN_EQUALS = true;
   private static final boolean DEFAULT_TREAT_NULL_AND_EMPTY_COLLECTIONS_AS_EQUAL = false;
   private static final String VALUE_FIELD_NAME = "value";
+  private static final Pattern ATOMIC_REFERENCE_ARRAY_ELEMENT = Pattern.compile("array\\[(0|[1-9]\\d{0,8})]");
   /** Indentation used for second-level configuration descriptions. */
   public static final String INDENT_LEVEL_2 = "  -";
   private final Representation representation;
@@ -1484,6 +1488,23 @@ public class RecursiveComparisonConfiguration extends AbstractRecursiveOperation
       if (node == null) {
         // won't be able to get children nodes, assume the field is known as we can't check it
         return Optional.empty();
+      }
+      if (node instanceof Path) {
+        // a Path is an Iterable whose elements are Paths, unwrapping it would never end. It is compared as a whole.
+        return Optional.of(entry(comparedFieldLocation, comparedFieldLocation.getDecomposedPath().get(nestingLevel)));
+      }
+      if (node instanceof AtomicReferenceArray<?> atomicReferenceArray) {
+        // the recursive comparison registers elements under an 'array[index]' field, ex: arrayField.array[0].name
+        String elementNodeNameElement = comparedFieldLocation.getDecomposedPath().get(nestingLevel);
+        Matcher elementMatcher = ATOMIC_REFERENCE_ARRAY_ELEMENT.matcher(elementNodeNameElement);
+        if (!elementMatcher.matches()) {
+          return Optional.of(entry(comparedFieldLocation, elementNodeNameElement));
+        }
+        int index = Integer.parseInt(elementMatcher.group(1));
+        // as for other containers, assume the field is known if there is no element to check it
+        node = index < atomicReferenceArray.length() ? atomicReferenceArray.get(index) : null;
+        nestingLevel++;
+        continue;
       }
       if (isContainer(node)) {
         if (node instanceof Optional || node instanceof AtomicReference) {
